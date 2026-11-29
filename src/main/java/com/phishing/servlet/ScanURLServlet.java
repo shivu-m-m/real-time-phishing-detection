@@ -25,19 +25,23 @@ public class ScanURLServlet extends HttpServlet {
         response.setContentType("text/html;charset=UTF-8");
 
         // Get URL from frontend
-
         String inputURL = request.getParameter("urlInput");
 
-        // Analyze URL
+        // Get ML model path
+        String modelPath = getServletContext().getRealPath(
+                "/WEB-INF/models/phishing_model.model"
+        );
 
-        URL result = ScanURLService.analyzeURL(inputURL);
+        // Analyze URL using Rule-Based + Machine Learning
+        URL scanResult = ScanURLService.analyzeURL(
+                inputURL,
+                modelPath
+        );
 
         // Send result to JSP
-
-        request.setAttribute("scanResult", result);
+        request.setAttribute("scanResult", scanResult);
 
         // Forward to result page
-
         request.getRequestDispatcher("/result.jsp")
                .forward(request, response);
     }

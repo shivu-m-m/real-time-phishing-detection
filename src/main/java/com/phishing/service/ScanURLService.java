@@ -8,13 +8,23 @@ import com.phishing.module.URL;
 
 public class ScanURLService {
 
+    private static MLPredictionService mlService;
+    private static String loadedModelPath;
+
+    // Existing method - maintains compatibility
     public static URL analyzeURL(String inputURL) {
+        return analyzeURL(inputURL, null);
+    }
+
+    // New method with ML integration
+    public static URL analyzeURL(String inputURL, String modelPath) {
 
         if (inputURL == null || inputURL.trim().isEmpty()) {
 
             URL result = new URL("");
 
             result.setStatus("INVALID URL");
+
             result.getReasons().add("URL cannot be empty");
 
             return result;
@@ -37,7 +47,6 @@ public class ScanURLService {
             String authority = uri.getRawAuthority();
 
             // 1. Check @ symbol
-
             if (authority != null && authority.contains("@")) {
 
                 score += 20;
@@ -65,7 +74,6 @@ public class ScanURLService {
             String fullURL = url.toLowerCase(Locale.ROOT);
 
             // 2. Check IP address
-
             String ipPattern =
                 "^(\\d{1,3}\\.){3}\\d{1,3}$";
 
@@ -96,7 +104,6 @@ public class ScanURLService {
             }
 
             // 3. Check URL length
-
             if (url.length() > 75) {
 
                 score += 10;
@@ -107,7 +114,6 @@ public class ScanURLService {
             }
 
             // 4. Check suspicious keywords
-
             String[] keywords = {
                 "login",
                 "verify",
@@ -140,7 +146,6 @@ public class ScanURLService {
             }
 
             // 5. Check subdomains
-
             String[] domainParts = host.split("\\.");
 
             if (domainParts.length > 4) {
@@ -153,7 +158,6 @@ public class ScanURLService {
             }
 
             // 6. Check HTTP
-
             if ("http".equalsIgnoreCase(uri.getScheme())) {
 
                 score += 5;
@@ -164,7 +168,6 @@ public class ScanURLService {
             }
 
             // 7. Check URL shorteners
-
             String[] shorteners = {
                 "bit.ly",
                 "tinyurl.com",
@@ -189,7 +192,6 @@ public class ScanURLService {
             }
 
             // 8. Check public tunneling domains
-
             String[] tunnelDomains = {
                 "trycloudflare.com",
                 "ngrok-free.app",
@@ -212,12 +214,59 @@ public class ScanURLService {
                 }
             }
 
-            // Final risk score
+            // --------------------------------
+            // MACHINE LEARNING INTEGRATION
+            // --------------------------------
 
+            if (modelPath != null && !modelPath.isEmpty()) {
+
+                try {
+
+                    // Load model only once
+                    if (mlService == null ||
+                        !modelPath.equals(loadedModelPath)) {
+
+                        synchronized (ScanURLService.class) {
+
+                            if (mlService == null ||
+                                !modelPath.equals(loadedModelPath)) {
+
+                                mlService =
+                                    new MLPredictionService(modelPath);
+
+                                loadedModelPath = modelPath;
+                            }
+                        }
+                    }
+
+                    // Extract URL features
+                    FeatureExtractionService featureService =
+                        new FeatureExtractionService();
+
+                    double[] features =
+                        featureService.extractFeatures(url);
+
+                    // Get ML prediction
+                    String prediction =
+                        mlService.predict(features);
+
+                    result.getReasons().add(
+                        "Experimental Machine Learning Prediction: "
+                        + prediction.toUpperCase(Locale.ROOT)
+                    );
+
+                } catch (Exception mlException) {
+
+                    result.getReasons().add(
+                        "Machine Learning prediction unavailable"
+                    );
+                }
+            }
+
+            // Final rule-based risk score
             result.setRiskScore(Math.min(score, 100));
 
-            // Classification
-
+            // Rule-based classification
             if (result.getRiskScore() >= 60) {
 
                 result.setStatus("PHISHING");
@@ -248,6 +297,17 @@ public class ScanURLService {
                 "URL format is not valid"
             );
         }
+        System.out.println("========== PHISHING DETECTION ==========");
+
+        System.out.println("Input URL: " + inputURL);
+
+        System.out.println("Risk Score: " + result.getRiskScore());
+
+        System.out.println("Status: " + result.getStatus());
+
+        System.out.println("Reasons: " + result.getReasons());
+
+        System.out.println("========================================");
 
         return result;
     }

@@ -1,0 +1,29 @@
+@relation phishing_detection
+
+@attribute url_length numeric
+@attribute dot_count numeric
+@attribute hyphen_count numeric
+@attribute digit_count numeric
+@attribute has_https {0,1}
+@attribute has_ip {0,1}
+@attribute suspicious_keyword_count numeric
+@attribute subdomain_count numeric
+@attribute class {legitimate,phishing}
+
+@data
+25,1,0,0,1,0,0,0,legitimate
+32,2,0,2,1,0,0,1,legitimate
+40,2,1,0,1,0,0,1,legitimate
+28,1,0,0,1,0,0,0,legitimate
+45,2,0,3,1,0,0,1,legitimate
+38,2,1,1,1,0,0,1,legitimate
+55,3,0,0,1,0,0,2,legitimate
+30,1,0,0,0,0,0,0,legitimate
+75,4,3,8,0,1,3,3,phishing
+90,5,4,10,0,1,4,4,phishing
+85,4,5,12,1,0,4,3,phishing
+110,6,5,15,0,1,5,5,phishing
+95,5,3,9,0,0,3,4,phishing
+120,6,6,18,0,1,5,5,phishing
+80,4,4,7,1,0,4,3,phishing
+100,5,5,14,0,0,5,4,phishing
