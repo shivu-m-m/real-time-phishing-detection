@@ -5,18 +5,19 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 import com.phishing.module.URL;
+import com.phishing.dao.HistoryDAO;
 
 public class ScanURLService {
 
     private static MLPredictionService mlService;
     private static String loadedModelPath;
 
-    // Existing method - maintains compatibility
+    // Existing method
     public static URL analyzeURL(String inputURL) {
         return analyzeURL(inputURL, null);
     }
 
-    // New method with ML integration
+    // Main scanning method with ML integration
     public static URL analyzeURL(String inputURL, String modelPath) {
 
         if (inputURL == null || inputURL.trim().isEmpty()) {
@@ -24,8 +25,9 @@ public class ScanURLService {
             URL result = new URL("");
 
             result.setStatus("INVALID URL");
-
             result.getReasons().add("URL cannot be empty");
+
+            saveScanHistory(result);
 
             return result;
         }
@@ -42,7 +44,7 @@ public class ScanURLService {
 
         try {
 
-            URI uri = URI.create(url);
+            URI uri = new URI(url);
 
             String authority = uri.getRawAuthority();
 
@@ -66,6 +68,8 @@ public class ScanURLService {
                     "Invalid or missing hostname"
                 );
 
+                saveScanHistory(result);
+
                 return result;
             }
 
@@ -74,8 +78,7 @@ public class ScanURLService {
             String fullURL = url.toLowerCase(Locale.ROOT);
 
             // 2. Check IP address
-            String ipPattern =
-                "^(\\d{1,3}\\.){3}\\d{1,3}$";
+            String ipPattern = "^(\\d{1,3}\\.){3}\\d{1,3}$";
 
             if (Pattern.matches(ipPattern, host)) {
 
@@ -115,14 +118,9 @@ public class ScanURLService {
 
             // 4. Check suspicious keywords
             String[] keywords = {
-                "login",
-                "verify",
-                "update",
-                "secure",
-                "account",
-                "banking",
-                "password",
-                "signin"
+                "login", "verify", "update", "secure",
+                "account", "banking", "password", "signin",
+                "wallet", "paypal", "confirm"
             };
 
             int keywordCount = 0;
@@ -169,11 +167,8 @@ public class ScanURLService {
 
             // 7. Check URL shorteners
             String[] shorteners = {
-                "bit.ly",
-                "tinyurl.com",
-                "t.co",
-                "is.gd",
-                "cutt.ly"
+                "bit.ly", "tinyurl.com", "t.co",
+                "is.gd", "cutt.ly"
             };
 
             for (String domain : shorteners) {
@@ -214,48 +209,70 @@ public class ScanURLService {
                 }
             }
 
-            // --------------------------------
+            // ------------------------------------
             // MACHINE LEARNING INTEGRATION
-            // --------------------------------
+            // ------------------------------------
 
-            if (modelPath != null && !modelPath.isEmpty()) {
+            if (modelPath != null && !modelPath.trim().isEmpty()) {
 
                 try {
 
-                    // Load model only once
-                    if (mlService == null ||
-                        !modelPath.equals(loadedModelPath)) {
+                    synchronized (ScanURLService.class) {
 
-                        synchronized (ScanURLService.class) {
+                        if (mlService == null ||
+                            !modelPath.equals(loadedModelPath)) {
 
-                            if (mlService == null ||
-                                !modelPath.equals(loadedModelPath)) {
+                            mlService =
+                                new MLPredictionService(modelPath);
 
-                                mlService =
-                                    new MLPredictionService(modelPath);
-
-                                loadedModelPath = modelPath;
-                            }
+                            loadedModelPath = modelPath;
                         }
                     }
 
-                    // Extract URL features
                     FeatureExtractionService featureService =
                         new FeatureExtractionService();
 
                     double[] features =
                         featureService.extractFeatures(url);
 
-                    // Get ML prediction
                     String prediction =
                         mlService.predict(features);
 
-                    result.getReasons().add(
-                        "Experimental Machine Learning Prediction: "
-                        + prediction.toUpperCase(Locale.ROOT)
-                    );
+                    prediction = prediction.toLowerCase(Locale.ROOT);
+
+                    if (prediction.equals("phishing")) {
+
+                        score += 25;
+
+                        result.getReasons().add(
+                            "Machine Learning Prediction: PHISHING"
+                        );
+
+                        result.getReasons().add(
+                            "Machine Learning increased the risk score"
+                        );
+
+                    } else if (prediction.equals("legitimate")) {
+
+                        score = Math.max(0, score - 10);
+
+                        result.getReasons().add(
+                            "Machine Learning Prediction: LEGITIMATE"
+                        );
+
+                    } else {
+
+                        result.getReasons().add(
+                            "Unknown Machine Learning prediction: "
+                            + prediction
+                        );
+                    }
 
                 } catch (Exception mlException) {
+
+                    System.err.println(
+                        "ML Error: " + mlException.getMessage()
+                    );
 
                     result.getReasons().add(
                         "Machine Learning prediction unavailable"
@@ -263,15 +280,19 @@ public class ScanURLService {
                 }
             }
 
-            // Final rule-based risk score
-            result.setRiskScore(Math.min(score, 100));
+            // ------------------------------------
+            // FINAL RISK SCORE
+            // ------------------------------------
 
-            // Rule-based classification
-            if (result.getRiskScore() >= 60) {
+            int finalScore = Math.min(score, 100);
+
+            result.setRiskScore(finalScore);
+
+            if (finalScore >= 60) {
 
                 result.setStatus("PHISHING");
 
-            } else if (result.getRiskScore() >= 30) {
+            } else if (finalScore >= 30) {
 
                 result.setStatus("SUSPICIOUS");
 
@@ -297,18 +318,31 @@ public class ScanURLService {
                 "URL format is not valid"
             );
         }
-        System.out.println("========== PHISHING DETECTION ==========");
 
-        System.out.println("Input URL: " + inputURL);
-
-        System.out.println("Risk Score: " + result.getRiskScore());
-
-        System.out.println("Status: " + result.getStatus());
-
-        System.out.println("Reasons: " + result.getReasons());
-
-        System.out.println("========================================");
+        // Save result into MySQL
+        saveScanHistory(result);
 
         return result;
+    }
+
+    // ------------------------------------
+    // SAVE SCAN HISTORY
+    // ------------------------------------
+
+    private static void saveScanHistory(URL result) {
+
+        HistoryDAO historyDAO = new HistoryDAO();
+
+        String reasons = String.join(
+            ", ",
+            result.getReasons()
+        );
+
+        historyDAO.insertScanResult(
+            result.getUrl(),
+            result.getStatus(),
+            result.getRiskScore(),
+            reasons
+        );
     }
 }

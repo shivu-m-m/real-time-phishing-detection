@@ -13,50 +13,67 @@ import weka.core.SerializationHelper;
 public class MLPredictionService {
 
     private Classifier model;
-
     private Instances datasetHeader;
 
+    // Load the trained Random Forest model
     public MLPredictionService(String modelPath) throws Exception {
 
-        // Load saved Random Forest model
         model = (Classifier) SerializationHelper.read(modelPath);
 
         // Create dataset structure matching training dataset
         ArrayList<Attribute> attributes = new ArrayList<>();
 
+        // Feature 1: URL Length
         attributes.add(new Attribute("url_length"));
+
+        // Feature 2: Dot Count
         attributes.add(new Attribute("dot_count"));
+
+        // Feature 3: Hyphen Count
         attributes.add(new Attribute("hyphen_count"));
+
+        // Feature 4: Digit Count
         attributes.add(new Attribute("digit_count"));
 
+        // Feature 5: HTTPS
         attributes.add(new Attribute(
                 "has_https",
                 Arrays.asList("0", "1")));
 
+        // Feature 6: IP Address
         attributes.add(new Attribute(
                 "has_ip",
                 Arrays.asList("0", "1")));
 
+        // Feature 7: Suspicious Keywords
         attributes.add(new Attribute("suspicious_keyword_count"));
+
+        // Feature 8: Subdomain Count
         attributes.add(new Attribute("subdomain_count"));
 
+        // Class Attribute
         attributes.add(new Attribute(
                 "class",
                 Arrays.asList("legitimate", "phishing")));
 
+        // Create dataset
         datasetHeader = new Instances(
                 "phishing_detection",
                 attributes,
-                0);
+                0
+        );
 
+        // Set class index
         datasetHeader.setClassIndex(8);
 
         System.out.println("Random Forest Model Loaded Successfully!");
     }
 
+    // Predict URL status
     public String predict(double[] features) throws Exception {
 
         if (features == null || features.length != 8) {
+
             throw new IllegalArgumentException(
                     "Exactly 8 features are required");
         }
@@ -80,12 +97,17 @@ public class MLPredictionService {
         instance.setValue(6, features[6]);
         instance.setValue(7, features[7]);
 
-        // Class is unknown because we need a prediction
+        // Class is unknown
         instance.setMissing(8);
 
         // Predict class
         double prediction = model.classifyInstance(instance);
 
+        if (Double.isNaN(prediction)) {
+            throw new Exception("Model could not predict the URL");
+        }
+
+        // Return prediction
         return datasetHeader.classAttribute()
                 .value((int) prediction);
     }

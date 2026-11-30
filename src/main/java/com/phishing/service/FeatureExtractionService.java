@@ -28,7 +28,8 @@ public class FeatureExtractionService {
 
         String url = inputURL.trim();
 
-        if (!url.matches("^[a-zA-Z][a-zA-Z0-9+.-]*://.*")) {
+        // Add HTTPS if protocol is missing
+        if (!url.matches("(?i)^https?://.*")) {
             url = "https://" + url;
         }
 
@@ -66,20 +67,18 @@ public class FeatureExtractionService {
             }
         }
 
-        // Feature 5: HTTPS Availability
+        // Feature 5: HTTPS
         double hasHttps =
                 "https".equalsIgnoreCase(uri.getScheme()) ? 1 : 0;
 
-        // Feature 6: IP Address Usage
+        // Feature 6: IP Address
         double hasIP = isIPAddress(host) ? 1 : 0;
 
-        // Feature 7: Suspicious Keyword Count
+        // Feature 7: Suspicious Keyword Occurrences
         double suspiciousKeywordCount = 0;
 
         for (String keyword : SUSPICIOUS_KEYWORDS) {
-            if (url.contains(keyword)) {
-                suspiciousKeywordCount++;
-            }
+            suspiciousKeywordCount += count(url, keyword);
         }
 
         // Feature 8: Subdomain Count
@@ -88,6 +87,7 @@ public class FeatureExtractionService {
         double subdomainCount =
                 Math.max(0, parts.length - 2);
 
+        // Return all 8 extracted features
         return new double[] {
             urlLength,
             dotCount,
@@ -100,24 +100,40 @@ public class FeatureExtractionService {
         };
     }
 
-    private int count(String text, String character) {
+    // Count occurrences of a string
+    private int count(String text, String search) {
 
         int count = 0;
         int index = 0;
 
-        while ((index = text.indexOf(character, index)) != -1) {
+        while ((index = text.indexOf(search, index)) != -1) {
             count++;
-            index += character.length();
+            index += search.length();
         }
 
         return count;
     }
 
+    // Check whether the host is an IPv4 address
     private boolean isIPAddress(String host) {
 
-        return Pattern.matches(
-            "^(\\d{1,3}\\.){3}\\d{1,3}$",
-            host
-        );
+        String ipPattern = "^(\\d{1,3}\\.){3}\\d{1,3}$";
+
+        if (!Pattern.matches(ipPattern, host)) {
+            return false;
+        }
+
+        String[] parts = host.split("\\.");
+
+        for (String part : parts) {
+
+            int value = Integer.parseInt(part);
+
+            if (value > 255) {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
