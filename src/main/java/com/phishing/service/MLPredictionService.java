@@ -15,100 +15,271 @@ public class MLPredictionService {
     private Classifier model;
     private Instances datasetHeader;
 
-    // Load the trained Random Forest model
+    private int legitimateIndex = -1;
+    private int phishingIndex = -1;
+
+    // Prediction details
+    private double legitimateProbability;
+    private double phishingProbability;
+
+    // ---------------------------------------
+    // CONSTRUCTOR: LOAD TRAINED MODEL
+    // ---------------------------------------
+
     public MLPredictionService(String modelPath) throws Exception {
 
-        model = (Classifier) SerializationHelper.read(modelPath);
+        if (modelPath == null || modelPath.trim().isEmpty()) {
+            throw new IllegalArgumentException(
+                "Model path cannot be empty"
+            );
+        }
 
-        // Create dataset structure matching training dataset
+        Object loadedObject =
+            SerializationHelper.read(modelPath);
+
+        if (!(loadedObject instanceof Classifier)) {
+            throw new IllegalArgumentException(
+                "Invalid Weka classifier model"
+            );
+        }
+
+        model = (Classifier) loadedObject;
+
+        /*
+         * IMPORTANT:
+         * This header must match the training dataset
+         * in attribute names, order, types and class values.
+         */
+
         ArrayList<Attribute> attributes = new ArrayList<>();
 
-        // Feature 1: URL Length
+        // Feature 1
         attributes.add(new Attribute("url_length"));
 
-        // Feature 2: Dot Count
+        // Feature 2
         attributes.add(new Attribute("dot_count"));
 
-        // Feature 3: Hyphen Count
+        // Feature 3
         attributes.add(new Attribute("hyphen_count"));
 
-        // Feature 4: Digit Count
+        // Feature 4
         attributes.add(new Attribute("digit_count"));
 
-        // Feature 5: HTTPS
+        // Feature 5
         attributes.add(new Attribute(
-                "has_https",
-                Arrays.asList("0", "1")));
+            "has_https",
+            Arrays.asList("0", "1")
+        ));
 
-        // Feature 6: IP Address
+        // Feature 6
         attributes.add(new Attribute(
-                "has_ip",
-                Arrays.asList("0", "1")));
+            "has_ip",
+            Arrays.asList("0", "1")
+        ));
 
-        // Feature 7: Suspicious Keywords
-        attributes.add(new Attribute("suspicious_keyword_count"));
-
-        // Feature 8: Subdomain Count
-        attributes.add(new Attribute("subdomain_count"));
-
-        // Class Attribute
-        attributes.add(new Attribute(
-                "class",
-                Arrays.asList("legitimate", "phishing")));
-
-        // Create dataset
-        datasetHeader = new Instances(
-                "phishing_detection",
-                attributes,
-                0
+        // Feature 7
+        attributes.add(
+            new Attribute("suspicious_keyword_count")
         );
 
-        // Set class index
-        datasetHeader.setClassIndex(8);
+        // Feature 8
+        attributes.add(new Attribute("subdomain_count"));
 
-        System.out.println("Random Forest Model Loaded Successfully!");
+        // Class attribute
+        attributes.add(new Attribute(
+            "class",
+            Arrays.asList("legitimate", "phishing")
+        ));
+
+        datasetHeader = new Instances(
+            "phishing_detection",
+            attributes,
+            0
+        );
+
+        datasetHeader.setClassIndex(
+            datasetHeader.numAttributes() - 1
+        );
+
+        // Find class indexes dynamically
+        Attribute classAttribute =
+            datasetHeader.classAttribute();
+
+        for (int i = 0; i < classAttribute.numValues(); i++) {
+
+            String className =
+                classAttribute.value(i).toLowerCase();
+
+            if (className.equals("legitimate")) {
+                legitimateIndex = i;
+            }
+
+            if (className.equals("phishing")) {
+                phishingIndex = i;
+            }
+        }
+
+        if (legitimateIndex == -1 || phishingIndex == -1) {
+            throw new IllegalStateException(
+                "Training classes must contain legitimate and phishing"
+            );
+        }
+
+        System.out.println(
+            "Random Forest Model Loaded Successfully!"
+        );
+
+        System.out.println(
+            "Legitimate class index: " + legitimateIndex
+        );
+
+        System.out.println(
+            "Phishing class index: " + phishingIndex
+        );
     }
 
-    // Predict URL status
-    public String predict(double[] features) throws Exception {
+    // ---------------------------------------
+    // PREDICT URL
+    // ---------------------------------------
+
+    public synchronized String predict(double[] features)
+            throws Exception {
 
         if (features == null || features.length != 8) {
 
             throw new IllegalArgumentException(
-                    "Exactly 8 features are required");
+                "Exactly 8 features are required"
+            );
         }
 
-        // Create new instance
-        Instance instance = new DenseInstance(9);
+        // Validate feature values
+        for (double feature : features) {
+
+            if (!Double.isFinite(feature) || feature < 0) {
+
+                throw new IllegalArgumentException(
+                    "Invalid feature value: " + feature
+                );
+            }
+        }
+
+        // Create instance
+        Instance instance = new DenseInstance(
+            datasetHeader.numAttributes()
+        );
 
         instance.setDataset(datasetHeader);
 
-        // Set numeric features
+        // Numeric features
         instance.setValue(0, features[0]);
         instance.setValue(1, features[1]);
         instance.setValue(2, features[2]);
         instance.setValue(3, features[3]);
 
-        // Set nominal features
-        instance.setValue(4, String.valueOf((int) features[4]));
-        instance.setValue(5, String.valueOf((int) features[5]));
+        // Nominal features
+        setBinaryFeature(instance, 4, features[4]);
+        setBinaryFeature(instance, 5, features[5]);
 
-        // Set remaining numeric features
+        // Remaining numeric features
         instance.setValue(6, features[6]);
         instance.setValue(7, features[7]);
 
-        // Class is unknown
-        instance.setMissing(8);
+        // Unknown class
+        instance.setMissing(
+            datasetHeader.classIndex()
+        );
 
-        // Predict class
-        double prediction = model.classifyInstance(instance);
+        // Get prediction distribution
+        double[] probabilities =
+            model.distributionForInstance(instance);
 
-        if (Double.isNaN(prediction)) {
-            throw new Exception("Model could not predict the URL");
+        if (probabilities == null ||
+            probabilities.length != datasetHeader.classAttribute().numValues()) {
+
+            throw new Exception(
+                "Invalid prediction probability distribution"
+            );
         }
 
-        // Return prediction
-        return datasetHeader.classAttribute()
-                .value((int) prediction);
+        legitimateProbability =
+            probabilities[legitimateIndex];
+
+        phishingProbability =
+            probabilities[phishingIndex];
+
+        if (!Double.isFinite(legitimateProbability) ||
+            !Double.isFinite(phishingProbability)) {
+
+            throw new Exception(
+                "Invalid prediction probabilities"
+            );
+        }
+
+        // Debug information
+        System.out.println(
+            "Legitimate Probability: "
+            + (legitimateProbability * 100) + "%"
+        );
+
+        System.out.println(
+            "Phishing Probability: "
+            + (phishingProbability * 100) + "%"
+        );
+
+        // Return predicted class
+        if (phishingProbability > legitimateProbability) {
+
+            return "phishing";
+
+        } else {
+
+            return "legitimate";
+        }
+    }
+
+    // ---------------------------------------
+    // SET BINARY FEATURES
+    // ---------------------------------------
+
+    private void setBinaryFeature(
+            Instance instance,
+            int index,
+            double value) {
+
+        if (value != 0 && value != 1) {
+
+            throw new IllegalArgumentException(
+                "Binary feature must be 0 or 1"
+            );
+        }
+
+        instance.setValue(
+            index,
+            String.valueOf((int) value)
+        );
+    }
+
+    // ---------------------------------------
+    // GET PREDICTION PROBABILITIES
+    // ---------------------------------------
+
+    public double getLegitimateProbability() {
+        return legitimateProbability;
+    }
+
+    public double getPhishingProbability() {
+        return phishingProbability;
+    }
+
+    // ---------------------------------------
+    // GET PREDICTION CONFIDENCE
+    // ---------------------------------------
+
+    public double getConfidence() {
+
+        return Math.max(
+            legitimateProbability,
+            phishingProbability
+        ) * 100;
     }
 }

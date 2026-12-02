@@ -7,17 +7,9 @@ import java.util.regex.Pattern;
 public class FeatureExtractionService {
 
     private static final String[] SUSPICIOUS_KEYWORDS = {
-        "login",
-        "verify",
-        "update",
-        "secure",
-        "account",
-        "banking",
-        "password",
-        "confirm",
-        "signin",
-        "wallet",
-        "paypal"
+        "login", "verify", "update", "secure",
+        "account", "banking", "password", "confirm",
+        "signin", "wallet", "paypal"
     };
 
     public double[] extractFeatures(String inputURL) {
@@ -28,12 +20,9 @@ public class FeatureExtractionService {
 
         String url = inputURL.trim();
 
-        // Add HTTPS if protocol is missing
         if (!url.matches("(?i)^https?://.*")) {
             url = "https://" + url;
         }
-
-        url = url.toLowerCase(Locale.ROOT);
 
         URI uri;
 
@@ -49,19 +38,28 @@ public class FeatureExtractionService {
             throw new IllegalArgumentException("Invalid URL host");
         }
 
+        host = host.toLowerCase(Locale.ROOT);
+
+        String normalizedURL = url.toLowerCase(Locale.ROOT);
+
+        // Remove www for hostname-based features
+        if (host.startsWith("www.")) {
+            host = host.substring(4);
+        }
+
         // Feature 1: URL Length
-        double urlLength = url.length();
+        double urlLength = normalizedURL.length();
 
-        // Feature 2: Dot Count
-        double dotCount = count(url, ".");
+        // Feature 2: Hostname Dot Count
+        double dotCount = count(host, ".");
 
-        // Feature 3: Hyphen Count
-        double hyphenCount = count(url, "-");
+        // Feature 3: Hostname Hyphen Count
+        double hyphenCount = count(host, "-");
 
-        // Feature 4: Digit Count
+        // Feature 4: Digit Count in hostname
         double digitCount = 0;
 
-        for (char ch : url.toCharArray()) {
+        for (char ch : host.toCharArray()) {
             if (Character.isDigit(ch)) {
                 digitCount++;
             }
@@ -74,11 +72,13 @@ public class FeatureExtractionService {
         // Feature 6: IP Address
         double hasIP = isIPAddress(host) ? 1 : 0;
 
-        // Feature 7: Suspicious Keyword Occurrences
+        // Feature 7: Suspicious Keyword Count
         double suspiciousKeywordCount = 0;
 
         for (String keyword : SUSPICIOUS_KEYWORDS) {
-            suspiciousKeywordCount += count(url, keyword);
+            if (normalizedURL.contains(keyword)) {
+                suspiciousKeywordCount++;
+            }
         }
 
         // Feature 8: Subdomain Count
@@ -87,8 +87,7 @@ public class FeatureExtractionService {
         double subdomainCount =
                 Math.max(0, parts.length - 2);
 
-        // Return all 8 extracted features
-        return new double[] {
+        double[] features = {
             urlLength,
             dotCount,
             hyphenCount,
@@ -98,23 +97,32 @@ public class FeatureExtractionService {
             suspiciousKeywordCount,
             subdomainCount
         };
+
+        System.out.println("Normalized URL: " + normalizedURL);
+
+        System.out.println(
+            "Extracted Features: "
+            + java.util.Arrays.toString(features)
+        );
+
+        return features;
     }
 
-    // Count occurrences of a string
     private int count(String text, String search) {
 
         int count = 0;
         int index = 0;
 
         while ((index = text.indexOf(search, index)) != -1) {
+
             count++;
+
             index += search.length();
         }
 
         return count;
     }
 
-    // Check whether the host is an IPv4 address
     private boolean isIPAddress(String host) {
 
         String ipPattern = "^(\\d{1,3}\\.){3}\\d{1,3}$";

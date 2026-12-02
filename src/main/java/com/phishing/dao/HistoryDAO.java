@@ -12,7 +12,7 @@ public class HistoryDAO {
         DBConnection dbconnection = new DBConnection();
 
         String sql = "INSERT INTO scan_history "
-                   + "(scanned_url, status, risk_score, detection_reasons) "
+                   + "(scannedURL, status, riskScore, detectionReasone) "
                    + "VALUES (?, ?, ?, ?)";
 
         try (Connection connection = dbconnection.getConnection();

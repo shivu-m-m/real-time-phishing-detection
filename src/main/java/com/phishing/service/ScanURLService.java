@@ -12,12 +12,43 @@ public class ScanURLService {
     private static MLPredictionService mlService;
     private static String loadedModelPath;
 
+    // Trusted domains: additional signal only, not an automatic SAFE bypass
+    private static final String[] TRUSTED_DOMAINS = {
+        "google.com",
+        "geeksforgeeks.org",
+        "github.com",
+        "amazon.com",
+        "microsoft.com",
+        "wikipedia.org",
+        "oracle.com",
+        "stackoverflow.com",
+        "w3schools.com",
+        "openai.com"
+    };
+
+    // URL shorteners
+    private static final String[] SHORTENERS = {
+        "bit.ly",
+        "tinyurl.com",
+        "t.co",
+        "is.gd",
+        "cutt.ly"
+    };
+
+    // Public tunneling domains
+    private static final String[] TUNNEL_DOMAINS = {
+        "trycloudflare.com",
+        "ngrok-free.app",
+        "ngrok.io",
+        "serveo.net"
+    };
+
     // Existing method
     public static URL analyzeURL(String inputURL) {
         return analyzeURL(inputURL, null);
     }
 
-    // Main scanning method with ML integration
+    // Main scanning method
     public static URL analyzeURL(String inputURL, String modelPath) {
 
         if (inputURL == null || inputURL.trim().isEmpty()) {
@@ -25,6 +56,8 @@ public class ScanURLService {
             URL result = new URL("");
 
             result.setStatus("INVALID URL");
+            result.setRiskScore(0);
+
             result.getReasons().add("URL cannot be empty");
 
             saveScanHistory(result);
@@ -32,15 +65,16 @@ public class ScanURLService {
             return result;
         }
 
-        URL result = new URL(inputURL.trim());
-
         String url = inputURL.trim();
 
+        URL result = new URL(url);
+
+        int score = 0;
+
+        // Add HTTPS if protocol is missing
         if (!url.matches("(?i)^https?://.*")) {
             url = "https://" + url;
         }
-
-        int score = 0;
 
         try {
 
@@ -48,7 +82,10 @@ public class ScanURLService {
 
             String authority = uri.getRawAuthority();
 
+            // --------------------------------
             // 1. Check @ symbol
+            // --------------------------------
+
             if (authority != null && authority.contains("@")) {
 
                 score += 20;
@@ -58,11 +95,16 @@ public class ScanURLService {
                 );
             }
 
+            // --------------------------------
+            // 2. Extract hostname
+            // --------------------------------
+
             String host = uri.getHost();
 
             if (host == null || host.isEmpty()) {
 
                 result.setStatus("INVALID URL");
+                result.setRiskScore(0);
 
                 result.getReasons().add(
                     "Invalid or missing hostname"
@@ -77,8 +119,33 @@ public class ScanURLService {
 
             String fullURL = url.toLowerCase(Locale.ROOT);
 
-            // 2. Check IP address
-            String ipPattern = "^(\\d{1,3}\\.){3}\\d{1,3}$";
+            // --------------------------------
+            // 3. Trusted domain identification
+            // --------------------------------
+
+            boolean trustedDomain = false;
+
+            for (String domain : TRUSTED_DOMAINS) {
+
+                if (host.equals(domain) ||
+                    host.endsWith("." + domain)) {
+
+                    trustedDomain = true;
+
+                    result.getReasons().add(
+                        "Recognized legitimate domain: " + domain
+                    );
+
+                    break;
+                }
+            }
+
+            // --------------------------------
+            // 4. Check IP address
+            // --------------------------------
+
+            String ipPattern =
+                "^(\\d{1,3}\\.){3}\\d{1,3}$";
 
             if (Pattern.matches(ipPattern, host)) {
 
@@ -106,21 +173,35 @@ public class ScanURLService {
                 }
             }
 
-            // 3. Check URL length
-            if (url.length() > 75) {
+            // --------------------------------
+            // 5. URL length detection
+            // --------------------------------
 
-                score += 10;
+            if (url.length() > 200) {
+
+                score += 5;
 
                 result.getReasons().add(
-                    "Unusually long URL"
+                    "Extremely long URL - requires further inspection"
                 );
             }
 
-            // 4. Check suspicious keywords
+            // --------------------------------
+            // 6. Suspicious keyword detection
+            // --------------------------------
+
             String[] keywords = {
-                "login", "verify", "update", "secure",
-                "account", "banking", "password", "signin",
-                "wallet", "paypal", "confirm"
+                "login",
+                "verify",
+                "update",
+                "secure",
+                "account",
+                "banking",
+                "password",
+                "signin",
+                "wallet",
+                "paypal",
+                "confirm"
             };
 
             int keywordCount = 0;
@@ -128,8 +209,6 @@ public class ScanURLService {
             for (String keyword : keywords) {
 
                 if (fullURL.contains(keyword)) {
-
-                    score += 10;
 
                     keywordCount++;
 
@@ -143,7 +222,12 @@ public class ScanURLService {
                 }
             }
 
-            // 5. Check subdomains
+            score += keywordCount * 5;
+
+            // --------------------------------
+            // 7. Subdomain detection
+            // --------------------------------
+
             String[] domainParts = host.split("\\.");
 
             if (domainParts.length > 4) {
@@ -155,7 +239,10 @@ public class ScanURLService {
                 );
             }
 
-            // 6. Check HTTP
+            // --------------------------------
+            // 8. HTTP detection
+            // --------------------------------
+
             if ("http".equalsIgnoreCase(uri.getScheme())) {
 
                 score += 5;
@@ -165,13 +252,11 @@ public class ScanURLService {
                 );
             }
 
-            // 7. Check URL shorteners
-            String[] shorteners = {
-                "bit.ly", "tinyurl.com", "t.co",
-                "is.gd", "cutt.ly"
-            };
+            // --------------------------------
+            // 9. URL shortener detection
+            // --------------------------------
 
-            for (String domain : shorteners) {
+            for (String domain : SHORTENERS) {
 
                 if (host.equals(domain) ||
                     host.endsWith("." + domain)) {
@@ -186,15 +271,11 @@ public class ScanURLService {
                 }
             }
 
-            // 8. Check public tunneling domains
-            String[] tunnelDomains = {
-                "trycloudflare.com",
-                "ngrok-free.app",
-                "ngrok.io",
-                "serveo.net"
-            };
+            // --------------------------------
+            // 10. Public tunneling detection
+            // --------------------------------
 
-            for (String domain : tunnelDomains) {
+            for (String domain : TUNNEL_DOMAINS) {
 
                 if (host.equals(domain) ||
                     host.endsWith("." + domain)) {
@@ -209,11 +290,12 @@ public class ScanURLService {
                 }
             }
 
-            // ------------------------------------
-            // MACHINE LEARNING INTEGRATION
-            // ------------------------------------
+            // --------------------------------
+            // 11. Machine Learning Integration
+            // --------------------------------
 
-            if (modelPath != null && !modelPath.trim().isEmpty()) {
+            if (modelPath != null &&
+                !modelPath.trim().isEmpty()) {
 
                 try {
 
@@ -238,23 +320,18 @@ public class ScanURLService {
                     String prediction =
                         mlService.predict(features);
 
-                    prediction = prediction.toLowerCase(Locale.ROOT);
+                    prediction =
+                        prediction.toLowerCase(Locale.ROOT).trim();
 
                     if (prediction.equals("phishing")) {
 
-                        score += 25;
+                        score += 20;
 
                         result.getReasons().add(
                             "Machine Learning Prediction: PHISHING"
                         );
 
-                        result.getReasons().add(
-                            "Machine Learning increased the risk score"
-                        );
-
                     } else if (prediction.equals("legitimate")) {
-
-                        score = Math.max(0, score - 10);
 
                         result.getReasons().add(
                             "Machine Learning Prediction: LEGITIMATE"
@@ -280,13 +357,29 @@ public class ScanURLService {
                 }
             }
 
-            // ------------------------------------
-            // FINAL RISK SCORE
-            // ------------------------------------
+            // --------------------------------
+            // 12. Trusted domain consideration
+            // --------------------------------
+
+            if (trustedDomain) {
+
+                // Do not allow a trusted-domain match to hide
+                // strong suspicious indicators.
+
+                score = Math.max(0, score - 5);
+            }
+
+            // --------------------------------
+            // 13. Final risk calculation
+            // --------------------------------
 
             int finalScore = Math.min(score, 100);
 
             result.setRiskScore(finalScore);
+
+            // --------------------------------
+            // 14. Final classification
+            // --------------------------------
 
             if (finalScore >= 60) {
 
@@ -317,32 +410,48 @@ public class ScanURLService {
             result.getReasons().add(
                 "URL format is not valid"
             );
+
+            System.err.println(
+                "URL Analysis Error: " + e.getMessage()
+            );
         }
 
-        // Save result into MySQL
+        // --------------------------------
+        // 15. Save scan history into MySQL
+        // --------------------------------
+
         saveScanHistory(result);
 
         return result;
     }
 
-    // ------------------------------------
+    // --------------------------------
     // SAVE SCAN HISTORY
-    // ------------------------------------
+    // --------------------------------
 
     private static void saveScanHistory(URL result) {
 
-        HistoryDAO historyDAO = new HistoryDAO();
+        try {
 
-        String reasons = String.join(
-            ", ",
-            result.getReasons()
-        );
+            HistoryDAO historyDAO = new HistoryDAO();
 
-        historyDAO.insertScanResult(
-            result.getUrl(),
-            result.getStatus(),
-            result.getRiskScore(),
-            reasons
-        );
+            String reasons = String.join(
+                ", ",
+                result.getReasons()
+            );
+
+            historyDAO.insertScanResult(
+                result.getUrl(),
+                result.getStatus(),
+                result.getRiskScore(),
+                reasons
+            );
+
+        } catch (Exception e) {
+
+            System.err.println(
+                "Database History Error: " + e.getMessage()
+            );
+        }
     }
 }

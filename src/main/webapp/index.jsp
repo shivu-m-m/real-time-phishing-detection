@@ -198,7 +198,7 @@ button:hover {
           method="post">
 
         <input
-            type="text"
+            type="url"
             name="urlInput"
             placeholder="https://example.com"
             maxlength="2048"
