@@ -201,11 +201,8 @@ public class MLPredictionService {
             );
         }
 
-        legitimateProbability =
-            probabilities[legitimateIndex];
-
-        phishingProbability =
-            probabilities[phishingIndex];
+        legitimateProbability = probabilities[legitimateIndex];
+        phishingProbability = probabilities[phishingIndex];
 
         if (!Double.isFinite(legitimateProbability) ||
             !Double.isFinite(phishingProbability)) {
@@ -215,26 +212,25 @@ public class MLPredictionService {
             );
         }
 
-        // Debug information
-        System.out.println(
-            "Legitimate Probability: "
-            + (legitimateProbability * 100) + "%"
-        );
+        double totalProbability = legitimateProbability + phishingProbability;
+        if (legitimateProbability < 0 || phishingProbability < 0 ||
+                !Double.isFinite(totalProbability) || totalProbability <= 0) {
+            throw new Exception("Invalid prediction probabilities");
+        }
 
-        System.out.println(
-            "Phishing Probability: "
-            + (phishingProbability * 100) + "%"
-        );
+        // Some Weka classifiers return unnormalized distributions.
+        legitimateProbability /= totalProbability;
+        phishingProbability /= totalProbability;
 
-        // Return predicted class
-        if (phishingProbability > legitimateProbability) {
-
+        // Abstain when the model probability is not decisive. This is
+        // especially important while the training set is small or synthetic.
+        if (phishingProbability >= 0.80) {
             return "phishing";
-
-        } else {
-
+        }
+        if (phishingProbability <= 0.20) {
             return "legitimate";
         }
+        return "uncertain";
     }
 
     // ---------------------------------------
@@ -263,11 +259,11 @@ public class MLPredictionService {
     // GET PREDICTION PROBABILITIES
     // ---------------------------------------
 
-    public double getLegitimateProbability() {
+    public synchronized double getLegitimateProbability() {
         return legitimateProbability;
     }
 
-    public double getPhishingProbability() {
+    public synchronized double getPhishingProbability() {
         return phishingProbability;
     }
 
@@ -282,4 +278,5 @@ public class MLPredictionService {
             phishingProbability
         ) * 100;
     }
+
 }

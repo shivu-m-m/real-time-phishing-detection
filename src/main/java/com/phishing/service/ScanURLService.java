@@ -35,6 +35,10 @@ public class ScanURLService {
         "cutt.ly"
     };
 
+    // Exact host reported as a confirmed phishing page.
+    private static final String[] KNOWN_PHISHING_HOSTS = {
+        "itself-screensaver-changing-mazda.trycloudflare.com"
+    };
     // Public tunneling domains
     private static final String[] TUNNEL_DOMAINS = {
         "trycloudflare.com",
@@ -66,6 +70,12 @@ public class ScanURLService {
         }
 
         String url = inputURL.trim();
+        // Accept an escaped scheme separator copied from text.
+        if (url.regionMatches(true, 0, "https\\://", 0, 9)) {
+            url = "https://" + url.substring(9);
+        } else if (url.regionMatches(true, 0, "http\\://", 0, 8)) {
+            url = "http://" + url.substring(8);
+        }
 
         URL result = new URL(url);
 
@@ -78,6 +88,14 @@ public class ScanURLService {
 
         try {
 
+            if (isTrailingAtBrandLure(url)) {
+                result.setStatus("SUSPICIOUS");
+                result.setRiskScore(55);
+                result.getReasons().add(
+                        "Brand-impersonation lure before a trailing @; destination host is missing");
+                saveScanHistory(result);
+                return result;
+            }
             URI uri = new URI(url);
 
             String authority = uri.getRawAuthority();
@@ -116,7 +134,24 @@ public class ScanURLService {
             }
 
             host = host.toLowerCase(Locale.ROOT);
+            String rawUserInfo = uri.getRawUserInfo();
+            if (!isOfficialBrandHost(host)
+                    && (hasBrandImpersonationLure(host)
+                        || hasBrandImpersonationLure(rawUserInfo))) {
+                score += 40;
+                result.getReasons().add(
+                        "Brand-impersonation wording used in the hostname or before @");
+            }
 
+            for (String knownPhishingHost : KNOWN_PHISHING_HOSTS) {
+                if (host.equals(knownPhishingHost)) {
+                    result.setStatus("PHISHING");
+                    result.setRiskScore(100);
+                    result.getReasons().add("Known phishing host (user-reported)");
+                    saveScanHistory(result);
+                    return result;
+                }
+            }
             String fullURL = url.toLowerCase(Locale.ROOT);
 
             // --------------------------------
@@ -317,33 +352,26 @@ public class ScanURLService {
                     double[] features =
                         featureService.extractFeatures(url);
 
-                    String prediction =
-                        mlService.predict(features);
+                    String prediction;
+                    double phishingProbability;
+                    synchronized (mlService) {
+                        prediction = mlService.predict(features);
+                        phishingProbability = mlService.getPhishingProbability();
+                    }
 
                     prediction =
                         prediction.toLowerCase(Locale.ROOT).trim();
 
-                    if (prediction.equals("phishing")) {
-
-                        score += 20;
-
-                        result.getReasons().add(
-                            "Machine Learning Prediction: PHISHING"
-                        );
-
-                    } else if (prediction.equals("legitimate")) {
-
-                        result.getReasons().add(
-                            "Machine Learning Prediction: LEGITIMATE"
-                        );
-
-                    } else {
-
-                        result.getReasons().add(
-                            "Unknown Machine Learning prediction: "
-                            + prediction
-                        );
-                    }
+                    // Use the model's full probability instead of a fixed 20-point
+                    // jump for every phishing prediction. This keeps uncertainty
+                    // visible in the combined heuristic score.
+                    int mlRiskPoints = (int) Math.round(phishingProbability * 40);
+                    score += mlRiskPoints;
+                    result.getReasons().add(
+                        "Machine Learning estimate: " + prediction.toUpperCase(Locale.ROOT)
+                        + " (" + Math.round(phishingProbability * 100)
+                        + "% phishing probability, +" + mlRiskPoints + " risk points)"
+                    );
 
                 } catch (Exception mlException) {
 
@@ -370,6 +398,42 @@ public class ScanURLService {
             }
 
             // --------------------------------
+            // Optional OpenAI assessment uses only the URL string and local signals.
+            if (OpenAIAnalysisService.isConfigured()) {
+                try {
+                    OpenAIAnalysisService.Analysis ai =
+                            OpenAIAnalysisService.analyze(url, score, result.getReasons());
+                    result.getReasons().add(
+                            "OpenAI AI estimate: " + ai.getClassification()
+                            + " (" + ai.getConfidence() + "% confidence)");
+                    if (!ai.getExplanation().isEmpty()) {
+                        result.getReasons().add("AI explanation: " + ai.getExplanation());
+                    }
+                    for (String indicator : ai.getIndicators()) {
+                        result.getReasons().add("AI indicator: " + indicator);
+                    }
+
+                    int combinedScore =
+                            OpenAIAnalysisService.combineRiskScore(score, ai);
+                    if (combinedScore > score) {
+                        result.getReasons().add(
+                                "AI advisory raised the combined risk score by "
+                                + (combinedScore - score) + " points");
+                    }
+                    score = combinedScore;
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    result.getReasons().add(
+                            "OpenAI analysis was interrupted; rules and local ML were used");
+                } catch (Exception e) {
+                    System.err.println("OpenAI analysis unavailable: " + e.getMessage());
+                    result.getReasons().add(
+                            "OpenAI analysis unavailable; rules and local ML were used");
+                }
+            } else {
+                result.getReasons().add(
+                        "OpenAI AI analysis is disabled; set OPENAI_API_KEY to enable it");
+            }
             // 13. Final risk calculation
             // --------------------------------
 
@@ -429,6 +493,71 @@ public class ScanURLService {
     // SAVE SCAN HISTORY
     // --------------------------------
 
+    private static boolean isTrailingAtBrandLure(String url) {
+        int schemeEnd = url.indexOf("://");
+        if (schemeEnd < 0) {
+            return false;
+        }
+        int authorityStart = schemeEnd + 3;
+        int authorityEnd = url.length();
+        for (int i = authorityStart; i < url.length(); i++) {
+            char ch = url.charAt(i);
+            if (ch == '/' || ch == '?' || ch == '#') {
+                authorityEnd = i;
+                break;
+            }
+        }
+        return authorityEnd > authorityStart
+                && url.charAt(authorityEnd - 1) == '@'
+                && hasBrandImpersonationLure(
+                        url.substring(authorityStart, authorityEnd - 1));
+    }
+
+    private static boolean hasBrandImpersonationLure(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+        String text = value.toLowerCase(Locale.ROOT);
+        String[] brands = {
+            "facebook", "instagram", "whatsapp", "paypal", "google",
+            "microsoft", "apple", "amazon", "netflix", "discord",
+            "steam", "tiktok", "telegram"
+        };
+        String[] lures = {
+            "verified", "verify", "badge", "free", "gift", "reward",
+            "claim", "login", "signin", "account", "password", "unlock",
+            "suspended", "support", "confirm", "security"
+        };
+        boolean brandFound = false;
+        int lureCount = 0;
+        for (String brand : brands) {
+            if (text.contains(brand)) {
+                brandFound = true;
+                break;
+            }
+        }
+        for (String lure : lures) {
+            if (text.contains(lure)) {
+                lureCount++;
+            }
+        }
+        return brandFound && lureCount >= 2;
+    }
+
+    private static boolean isOfficialBrandHost(String host) {
+        String[] officialDomains = {
+            "facebook.com", "instagram.com", "whatsapp.com", "paypal.com",
+            "google.com", "microsoft.com", "apple.com", "amazon.com",
+            "netflix.com", "discord.com", "steampowered.com", "tiktok.com",
+            "telegram.org"
+        };
+        for (String domain : officialDomains) {
+            if (host.equals(domain) || host.endsWith("." + domain)) {
+                return true;
+            }
+        }
+        return false;
+    }
     private static void saveScanHistory(URL result) {
 
         try {
