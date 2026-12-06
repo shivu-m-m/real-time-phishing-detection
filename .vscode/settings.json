@@ -1,0 +1,5 @@
+{
+    "java.project.referencedLibraries": [
+        "C:/apache-tomcat-10.1.52/lib/servlet-api.jar"
+    ]
+}

@@ -6,7 +6,10 @@
 
     <display-name>PhishingDetectionSystem</display-name>
 
-    <welcome-file-list>
+    <listener>
+        <listener-class>com.phishing.listener.JdbcCleanupListener</listener-class>
+    </listener>
+<welcome-file-list>
         <welcome-file>index.jsp</welcome-file>
     </welcome-file-list>
 

@@ -26,6 +26,14 @@ public class ScanURLService {
         "openai.com"
     };
 
+    // Official hostname verified from the organization site; exact match only.
+    private static final String[] VERIFIED_EXACT_HOSTS = {
+        "infyspringboard.onwingspan.com",
+        "www.instagram.com",
+        "instagram.com"
+    };
+
+
     // URL shorteners
     private static final String[] SHORTENERS = {
         "bit.ly",
@@ -35,8 +43,10 @@ public class ScanURLService {
         "cutt.ly"
     };
 
-    // Exact host reported as a confirmed phishing page.
+    // Exact hosts reported as confirmed phishing pages.
     private static final String[] KNOWN_PHISHING_HOSTS = {
+        "grades-include-valued-supervision.trycloudflare.com",
+        "sacrifice-modeling-timber-demo.trycloudflare.com",
         "itself-screensaver-changing-mazda.trycloudflare.com"
     };
     // Public tunneling domains
@@ -134,6 +144,7 @@ public class ScanURLService {
             }
 
             host = host.toLowerCase(Locale.ROOT);
+
             String rawUserInfo = uri.getRawUserInfo();
             if (!isOfficialBrandHost(host)
                     && (hasBrandImpersonationLure(host)
@@ -151,6 +162,13 @@ public class ScanURLService {
                     saveScanHistory(result);
                     return result;
                 }
+            }
+            if (PhishingFeedService.isListed(url)) {
+                result.setStatus("PHISHING");
+                result.setRiskScore(100);
+                result.getReasons().add("URL listed in the OpenPhish community feed");
+                saveScanHistory(result);
+                return result;
             }
             String fullURL = url.toLowerCase(Locale.ROOT);
 
@@ -175,6 +193,13 @@ public class ScanURLService {
                 }
             }
 
+            for (String verifiedHost : VERIFIED_EXACT_HOSTS) {
+                if (host.equals(verifiedHost)) {
+                    trustedDomain = true;
+                    result.getReasons().add("Verified official host: " + verifiedHost);
+                    break;
+                }
+            }
             // --------------------------------
             // 4. Check IP address
             // --------------------------------
@@ -362,16 +387,21 @@ public class ScanURLService {
                     prediction =
                         prediction.toLowerCase(Locale.ROOT).trim();
 
-                    // Use the model's full probability instead of a fixed 20-point
-                    // jump for every phishing prediction. This keeps uncertainty
-                    // visible in the combined heuristic score.
-                    int mlRiskPoints = (int) Math.round(phishingProbability * 40);
+                    // Random Forest vote fractions are not calibrated probabilities.
+                    int rawMlRiskPoints = (int) Math.round(phishingProbability * 40);
+                    boolean trustedHostAdjustment = trustedDomain && score < 30;
+                    int mlRiskPoints = trustedHostAdjustment
+                            ? Math.min(rawMlRiskPoints, 5)
+                            : rawMlRiskPoints;
                     score += mlRiskPoints;
-                    result.getReasons().add(
-                        "Machine Learning estimate: " + prediction.toUpperCase(Locale.ROOT)
-                        + " (" + Math.round(phishingProbability * 100)
-                        + "% phishing probability, +" + mlRiskPoints + " risk points)"
-                    );
+                    String mlReason = "Machine Learning estimate: "
+                            + prediction.toUpperCase(Locale.ROOT)
+                            + " (" + Math.round(phishingProbability * 100)
+                            + "% model vote, +" + mlRiskPoints + " risk points";
+                    if (trustedHostAdjustment) {
+                        mlReason += " after trusted-host adjustment";
+                    }
+                    result.getReasons().add(mlReason + ")");
 
                 } catch (Exception mlException) {
 
@@ -404,7 +434,7 @@ public class ScanURLService {
                     OpenAIAnalysisService.Analysis ai =
                             OpenAIAnalysisService.analyze(url, score, result.getReasons());
                     result.getReasons().add(
-                            "OpenAI AI estimate: " + ai.getClassification()
+                            "AI estimate: " + ai.getClassification()
                             + " (" + ai.getConfidence() + "% confidence)");
                     if (!ai.getExplanation().isEmpty()) {
                         result.getReasons().add("AI explanation: " + ai.getExplanation());
@@ -417,22 +447,26 @@ public class ScanURLService {
                             OpenAIAnalysisService.combineRiskScore(score, ai);
                     if (combinedScore > score) {
                         result.getReasons().add(
-                                "AI advisory raised the combined risk score by "
+                                "AI prediction raised the combined risk score by "
                                 + (combinedScore - score) + " points");
+                    } else if (combinedScore < score) {
+                        result.getReasons().add(
+                                "High-confidence AI prediction lowered weak local risk by "
+                                + (score - combinedScore) + " points");
                     }
                     score = combinedScore;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     result.getReasons().add(
-                            "OpenAI analysis was interrupted; rules and local ML were used");
+                            "AI analysis was interrupted; rules and local ML were used");
                 } catch (Exception e) {
-                    System.err.println("OpenAI analysis unavailable: " + e.getMessage());
+                    System.err.println("AI analysis unavailable: " + e.getMessage());
                     result.getReasons().add(
-                            "OpenAI analysis unavailable; rules and local ML were used");
+                            "AI analysis unavailable; rules and local ML were used");
                 }
             } else {
                 result.getReasons().add(
-                        "OpenAI AI analysis is disabled; set OPENAI_API_KEY to enable it");
+                        "AI analysis is disabled; rules and local ML were used");
             }
             // 13. Final risk calculation
             // --------------------------------

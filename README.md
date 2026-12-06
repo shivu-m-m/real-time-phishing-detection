@@ -1,8 +1,20 @@
-# real-time-phishing-detection
-Real-time malicious &amp; phishing URL detection system using machine learning and live feature extraction.
+# Real-time phishing detection
 
-## Optional OpenAI analysis
+Local URL rules, the Weka model, and OpenPhish feed work without an AI API.
 
-The scanner can combine the local URL rules and Weka model with a second opinion from the OpenAI Responses API. It sends the submitted URL and the local detector signals to OpenAI. The model does not visit the URL, so it cannot verify live page content or reputation. The AI result is shown separately and may raise, but never lower, the local risk score.
+## Gemini AI (default)
 
-Set OPENAI_API_KEY in the environment used by Tomcat. The default model is gpt-6.2-astra; override it with OPENAI_MODEL. Do not put API keys in source files or commit them. API requests may incur usage charges. Without the key, the app continues with its local rules and Weka model.
+1. Create a Gemini API key in Google AI Studio: https://aistudio.google.com/apikey
+2. In Windows, add a user environment variable named `GEMINI_API_KEY` with your key as its value. Keep the key private; do not paste it into source code or commit it.
+3. Optionally set `AI_PROVIDER=gemini` (this is the default) and `GEMINI_MODEL=gemini-3.5-flash-lite`.
+4. Close and restart VS Code/Tomcat so it receives the new environment variable, then scan a URL.
+
+Gemini offers a free tier for eligible models, with request limits that can change. Check the current pricing and limits: https://ai.google.dev/gemini-api/docs/pricing
+
+## Other providers
+
+Set `AI_PROVIDER=ollama` to use local Ollama with no cloud API key. Install Ollama, run `ollama pull qwen2.5:3b`, and keep its local service running. Optional variables: `OLLAMA_MODEL` and `OLLAMA_URL`.
+
+Set `AI_PROVIDER=openai` with `OPENAI_API_KEY` to use OpenAI, or `AI_PROVIDER=off` to disable AI. OpenAI requests may incur charges.
+
+AI evaluates the URL text and local detector signals only; it does not visit the URL or verify live page content. Treat its result as advisory. If a provider is unavailable, local rules and Weka ML continue to scan.
